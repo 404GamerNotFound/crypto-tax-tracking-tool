@@ -34,6 +34,7 @@ Wichtige Tabellen:
 - `transactions`: normalisierte On-Chain- und CSV-Bewegungen. Manuelle Kurse/Zwecke sind gegen Synchronisierung geschützt.
 - `price_history`, `historical_price_retries`, `transaction_price_audit`: historische Kursdaten, Retries und Audit-Trail.
 - `background_jobs`, `sync_events`, `notifications`: serielle lokale Jobs, Sync-Historie und persistente Hinweise.
+- `tax_templates`: angepasste und eigene Steuervorlagen (JSON). Mitgelieferte Vorlagen stehen im Code; eine Zeile mit gleicher ID überschreibt sie.
 - `app_settings`: Weboberflächen-Einstellungen haben Vorrang vor Umgebungsvariablen nach dem ersten Speichern.
 
 Bei Schemaänderungen müssen bestehende Datenbanken migrationssicher bleiben. Verwende additive Tabellen/Spalten, wenn möglich. Wenn eine Tabellenmigration unvermeidbar ist, zuerst Fremdschlüssel- und Unique-Constraints älterer Installationen prüfen und vorhandene Daten verlustfrei übernehmen.
@@ -64,12 +65,16 @@ Bitcoin-xPubs sind öffentlich, aber datenschutzsensibel. Niemals private Extend
 - Tezos kann einen TzKT-Kurs am Blockzeitpunkt liefern. Andere native Assets nutzen CoinGecko mit Bitvavo-Tageskurs-Fallback; ERC-20 nutzt Contract-Kurse, soweit verfügbar.
 - Zwecke sind fachlich relevant: mindestens `Kauf`, `Verkauf`, `Staking Rewards`, `Transfer` und die vorhandenen Ertragsarten erhalten.
 - Manuelle Zweckzuordnungen (`purpose_origin = 'manual'`) nie beim Sync überschreiben.
-- Kaufposten, Veräußerungen und Verbräuche laufen für Steuerzentrum **und** Dashboard über `lib/cost-basis.js` mit dem Verfahren aus dem Steuerprofil (Standard FIFO). Keine zweite, abweichende Lot-Logik einführen.
-- Postenregeln: `Kauf`/eingehender `DeFi Swap` = Anschaffung (EUR-Gebühr erhöht Kosten); Ertragsarten des Profils = eigener Posten zum Zuflusswert; `Verkauf`/ausgehender `DeFi Swap` = Veräußerung; `Gebühr` und abgeleitete Netzwerkgebühren verbrauchen Posten ohne Gewinnrealisierung. Gleicher Zeitstempel: Zugänge vor Abgängen, dann ID.
+- Kaufposten, Veräußerungen und Verbräuche laufen für Steuerzentrum **und** Dashboard über `lib/cost-basis.js` mit dem Verfahren aus der aktiven Steuervorlage (Standard FIFO). Keine zweite, abweichende Lot-Logik einführen.
+- Postenregeln: `Kauf`/eingehender `DeFi Swap` = Anschaffung (EUR-Gebühr erhöht Kosten); Ertragsarten des Profils = eigener Posten zum Zuflusswert (`zeroCostPurposes`: Kosten 0); `Verkauf`/ausgehender `DeFi Swap` = Veräußerung; `Gebühr` und abgeleitete Netzwerkgebühren verbrauchen Posten ohne Gewinnrealisierung. Gleicher Zeitstempel: Zugänge vor Abgängen, dann ID.
 - Netzwerkgebühren: `lib/network-fees.js` leitet sie aus dem `fee`-Feld ab, einmal pro Wallet/Hash/Gebühren-Asset. UTXO-Chains und Cardano speichern Netto-Beträge inkl. Gebühr und sind ausgenommen (`FEE_INCLUDED_IN_AMOUNT_CHAINS`). Bei neuen Adaptern festlegen, ob der Betrag die Gebühr enthält.
-- Haltefristen in ganzen Jahren werden kalendarisch in Europe/Berlin gerechnet (`lib/holding-period.js`, frei ab dem Tag nach dem Jahrestag).
+- Haltefristen in ganzen Jahren werden kalendarisch in der Zeitzone der Vorlage gerechnet (Standard Europe/Berlin; `lib/holding-period.js`, frei ab dem Tag nach dem Jahrestag).
 - Unvollständige Kurs-/Lotdaten bleiben sichtbar und werden nicht stillschweigend geschätzt.
-- Das Steuerzentrum verwendet ein konfigurierbares Steuerprofil. Die Deutschland-Vorlage und frei anpassbare Länderprofile dürfen Haltefrist, Freigrenze, Verlustverrechnung, Ertragsarten sowie getrennte Schätzsätze abbilden; Ergebnisse bleiben stets **unverbindliche Schätzungen** und keine Steuerberatung.
+- Steuerregeln liegen in Vorlagen mit Gültigkeitszeiträumen in Steuerjahren. `lib/tax-template-catalog.js` enthält nur die Länder-Startwerte samt Quellen, `lib/tax-templates.js` Validierung und Auflösung je Jahr, `lib/tax-template-store.js` die Tabelle `tax_templates` und die Übernahme alter Profile, `lib/tax-assessment.js` Grenzwerte, Stufen und Verluste.
+- Maßgeblich ist der Zeitraum des Jahres, in dem eine Buchung liegt. Zeiträume überschneiden sich nie. Ein nicht abgedecktes Jahr liefert `periodCovered: false` und keine Steuerschätzung; Regeln anderer Jahre nicht ersatzweise verwenden.
+- Neue Regelfelder immer gemeinsam ergänzen: Standardwert und Validierung, Berechnung, Editor (`public/tax-templates.js`), drei Sprachdateien, Tests und iOS-App. Länderwerte nur mit Quelle und `verified`-Status ändern; persönliche Steuersätze bleiben 0.
+- Steuerneutraler Tausch (`swapTaxable: false`) überträgt Kosten und Anschaffungsdatum auf den neuen Posten, ausschließlich für `DeFi Swap`.
+- Ergebnisse bleiben stets **unverbindliche Schätzungen** und keine Steuerberatung.
 - Jahres-Snapshots enthalten Report, Profil und SHA-256-Prüfsumme. Sie sind lokal, nach dem Erzeugen unveränderbar und dienen nur als Dokumentationsstand.
 
 ## Hintergrundjobs und Benachrichtigungen
@@ -101,6 +106,8 @@ Bitcoin-xPubs sind öffentlich, aber datenschutzsensibel. Niemals private Extend
 - API-Keys bleiben serverseitig; `GET /api/settings` darf nur Statusinformationen, niemals Klartext-Schlüssel liefern.
 - Eingaben validieren und Längen begrenzen. Externe URLs ausschließlich als HTTP(S) ohne eingebettete Credentials akzeptieren.
 - Backups und Wiederherstellungen sind destruktive Vorgänge. Wiederherstellung braucht eine ausdrückliche Bestätigung.
+- `lib/http-delivery.js` packt statische Dateien und JSON (nicht `/api/auth`, CSV oder Backups). `/api/*` und HTML bleiben `no-store`, CSS/JS werden per ETag geprüft.
+- `lib/graceful-shutdown.js` schließt SQLite bei SIGTERM/SIGINT; das Docker-Image startet Node deshalb direkt.
 - Docker-Volume und Port/Container-Konfiguration sind Infrastruktur und bleiben Portainer-/Docker-Aufgabe.
 - Neue Abhängigkeiten nur einführen, wenn sie notwendig sind; anschließend `npm audit --omit=dev` prüfen und relevante Warnungen dokumentieren.
 

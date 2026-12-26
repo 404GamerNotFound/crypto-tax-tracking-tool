@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createAppServer } = require("./lib/local-https");
+const { cacheControl, compressResponses, compressedStatic } = require("./lib/http-delivery");
+const { registerShutdown } = require("./lib/graceful-shutdown");
 const { DatabaseSync } = require("node:sqlite");
 const QRCode = require("qrcode");
 const { z } = require("zod");
@@ -23,7 +25,9 @@ const { calculateAssetAnalytics } = require("./lib/portfolio-analytics");
 const { buildBookValueHistory } = require("./lib/portfolio-history");
 const { calculateTaxReport } = require("./lib/tax-report");
 const { networkFeeRows } = require("./lib/network-fees");
-const { germanyProfile, normalizeTaxProfile } = require("./lib/tax-profile");
+const { taxYearOf } = require("./lib/holding-period");
+const { resolveTemplateProfile } = require("./lib/tax-templates");
+const { createTaxTemplateStore } = require("./lib/tax-template-store");
 const { buildTaxOptimizer, simulateSale } = require("./lib/tax-optimizer");
 const { classifyEvmTransaction, isLikelySpamAsset } = require("./lib/defi");
 const { EXCHANGE_CSV_PROFILES, normalizeExchangeRows } = require("./lib/exchange-import");
@@ -822,6 +826,7 @@ CREATE TABLE IF NOT EXISTS price_provider_cooldowns (
 
 const app = express();
 app.disable("x-powered-by");
+app.use(compressResponses());
 require("./lib/i18n").registerI18n(app);
 app.use((_request, response, next) => { response.set("X-Frame-Options", "DENY"); response.set("Referrer-Policy", "no-referrer"); next(); });
 app.use("/api", (_request, response, next) => {
@@ -830,6 +835,7 @@ app.use("/api", (_request, response, next) => {
 });
 app.use("/api/bitcoin/psbt-preview", (_request, response) => response.status(410).json({ error: "Transaktionsentwürfe werden nicht angenommen. Diese Funktion wurde entfernt." }));
 app.use("/api/import/csv", express.json({ limit: "6mb" }));
+app.use("/api/tax-templates", express.json({ limit: "256kb" }));
 app.use(express.json({ limit: "64kb" }));
 const { createAuth } = require("./lib/auth");
 const authentication = createAuth({ dataDir: DATA_DIR });
@@ -893,19 +899,12 @@ function rawSettings() {
   return { ...Object.fromEntries(Object.entries(SETTINGS_DEFAULTS).map(([key, value]) => [key, String(value)])), ...values };
 }
 
-function storedTaxProfile(value, personalTaxRatePercent) {
-  const fallback = germanyProfile(personalTaxRatePercent);
-  if (!value) return fallback;
-  try {
-    const parsed = JSON.parse(value);
-    return normalizeTaxProfile(parsed, fallback);
-  } catch (_) {
-    return fallback;
-  }
-}
+const taxTemplates = createTaxTemplateStore(db);
 
 function runtimeSettings() {
   const values = rawSettings();
+  const taxTemplate = taxTemplates.active();
+  const currentTaxYear = taxTemplates.currentYear(taxTemplate);
   const xpubGapLimit = boundedInteger(values.xpubGapLimit, SETTINGS_DEFAULTS.xpubGapLimit, 1, 50);
   const personalTaxRatePercent = Math.min(100, Math.max(0, Number(values.personalTaxRatePercent) || 0));
   return {
@@ -914,7 +913,10 @@ function runtimeSettings() {
     historicalPriceRetryIntervalMinutes: boundedInteger(values.historicalPriceRetryIntervalMinutes, SETTINGS_DEFAULTS.historicalPriceRetryIntervalMinutes, 5, 1440),
     historicalPriceBackfillBatchSize: boundedInteger(values.historicalPriceBackfillBatchSize, SETTINGS_DEFAULTS.historicalPriceBackfillBatchSize, 1, 250),
     personalTaxRatePercent,
-    taxProfile: storedTaxProfile(values.taxProfileJson, personalTaxRatePercent),
+    taxTemplate,
+    currentTaxYear,
+    // Regelsatz des laufenden Steuerjahres; Berechnungen verwenden `taxTemplate`.
+    taxProfile: resolveTemplateProfile(taxTemplate, currentTaxYear),
     bitcoinExplorerBaseUrl: values.bitcoinExplorerBaseUrl || SETTINGS_DEFAULTS.bitcoinExplorerBaseUrl,
     tzktApiBaseUrl: values.tzktApiBaseUrl || SETTINGS_DEFAULTS.tzktApiBaseUrl,
     tronGridBaseUrl: values.tronGridBaseUrl || SETTINGS_DEFAULTS.tronGridBaseUrl,
@@ -1010,6 +1012,7 @@ function settingsResponse() {
 
 function updateSettings(input) {
   const current = runtimeSettings();
+  const suppliedTaxProfile = input?.taxProfile && typeof input.taxProfile === "object" ? input.taxProfile : null;
   // Subpages submit only their own fields. Resolve omitted values on the server
   // so unrelated settings and credentials are preserved even with stale clients.
   input = { ...current, ...input };
@@ -1037,20 +1040,12 @@ function updateSettings(input) {
   if (!Number.isFinite(personalTaxRatePercent) || personalTaxRatePercent < 0 || personalTaxRatePercent > 100) {
     throw makeError("Der persönliche Steuersatz muss zwischen 0 und 100 Prozent liegen.");
   }
-  const suppliedTaxProfile = input.taxProfile && typeof input.taxProfile === "object" ? input.taxProfile : {};
-  const taxProfile = normalizeTaxProfile({
-    ...current.taxProfile,
-    ...suppliedTaxProfile,
-    incomePurposes: suppliedTaxProfile.incomePurposes ?? current.taxProfile.incomePurposes,
-  }, current.taxProfile);
-
   const next = {
     maxTransactionsPerSync,
     bulkPurposeLimit,
     historicalPriceRetryIntervalMinutes,
     historicalPriceBackfillBatchSize,
     personalTaxRatePercent,
-    taxProfileJson: JSON.stringify(taxProfile),
     bitcoinExplorerBaseUrl: cleanServiceUrl(input.bitcoinExplorerBaseUrl, "Die Bitcoin-Explorer-URL"),
     tzktApiBaseUrl: cleanServiceUrl(input.tzktApiBaseUrl, "Die TzKT-URL"),
     tronGridBaseUrl: cleanServiceUrl(input.tronGridBaseUrl, "Die TronGrid-URL"),
@@ -1105,6 +1100,7 @@ function updateSettings(input) {
   db.exec("BEGIN");
   try {
     for (const [key, value] of Object.entries(next)) upsert.run(key, String(value));
+    if (suppliedTaxProfile) taxTemplates.patchCurrentProfile(suppliedTaxProfile);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1124,6 +1120,7 @@ function updateSettings(input) {
 }
 
 seedSettings();
+taxTemplates.migrateLegacyProfile();
 
 function cleanPurpose(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -3577,7 +3574,7 @@ async function portfolioResponse() {
   const valueHistory = buildBookValueHistory(visibleTransactions);
   const unrealizedProfitEur = Object.values(visibleAnalytics).reduce((sum, report) => sum + Number(report.purchases?.profitEur || 0), 0);
   const remainingPurchaseCostEur = Object.values(visibleAnalytics).filter(report => report.purchases?.profitEur != null).reduce((sum, report) => sum + Number(report.purchases?.remainingCostEur || 0), 0);
-  const realizedYear = calculateTaxReport(visibleTransactions, new Date().getFullYear(), settings).summary.realizedProfitEur;
+  const realizedYear = calculateTaxReport(visibleTransactions, settings.currentTaxYear, settings).summary.realizedProfitEur;
   const netInvestmentEur = visibleTransactions.reduce((sum, transaction) => {
     if (!positiveNumber(transaction.price_transaction_eur)) return sum;
     const value = Number(transaction.amount) * Number(transaction.price_transaction_eur);
@@ -3738,6 +3735,7 @@ function resetLocalData() {
     DELETE FROM notifications;
     DELETE FROM tax_report_snapshots;
     DELETE FROM app_settings;
+    DELETE FROM tax_templates;
     DELETE FROM hidden_assets;
     DELETE FROM historical_price_fetch_events;
     DELETE FROM historical_price_runs;
@@ -4120,20 +4118,18 @@ function taxReportResponse(year) {
     FROM transactions t JOIN wallets w ON w.id = t.wallet_id
     ORDER BY t.timestamp ASC, t.id ASC
   `).all();
-  const report = calculateTaxReport(transactions, year, runtimeSettings());
-  const availableYears = db.prepare(`
-    SELECT DISTINCT substr(timestamp, 1, 4) AS year
-    FROM transactions
-    WHERE timestamp IS NOT NULL AND length(timestamp) >= 4
-    ORDER BY year DESC
-  `).all().map((row) => Number(row.year)).filter(Number.isInteger);
+  const settings = runtimeSettings();
+  const report = calculateTaxReport(transactions, year, settings);
+  const availableYears = [...new Set(transactions.map((entry) => taxYearOf(entry.timestamp, settings.taxTemplate.timeZone)).filter(Number.isInteger))]
+    .sort((left, right) => right - left);
   return { ...report, availableYears };
 }
 
 async function taxOptimizerResponse(year) {
-  const report = taxReportResponse(year);
+  // Ein geplanter Verkauf fällt immer in das laufende Steuerjahr.
+  const report = taxReportResponse(taxTemplates.currentYear());
   const portfolio = await portfolioResponse();
-  return { year, profile: report.profile, ...buildTaxOptimizer(report, portfolio.assetPrices) };
+  return { year, planningYear: report.year, profile: report.profile, ...buildTaxOptimizer(report, portfolio.assetPrices) };
 }
 
 function taxReportSnapshots(year) {
@@ -4149,6 +4145,31 @@ function csvCell(value) {
   const text = value === null || value === undefined ? "" : String(value);
   return /[;"\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
+
+app.get("/api/tax-templates", (_request, response, next) => {
+  try { response.json({ ...taxTemplates.list(), currentYear: taxTemplates.currentYear() }); } catch (error) { next(error); }
+});
+
+app.post("/api/tax-templates", (request, response, next) => {
+  try { response.status(201).json(taxTemplates.create(request.body)); } catch (error) { next(error); }
+});
+
+// Vor `/:id`, damit „active“ nicht als Vorlagen-ID gelesen wird.
+app.put("/api/tax-templates/active", (request, response, next) => {
+  try { response.json(taxTemplates.activate(cleanLabel(request.body?.id, 80))); } catch (error) { next(error); }
+});
+
+app.get("/api/tax-templates/:id", (request, response, next) => {
+  try { response.json(taxTemplates.get(request.params.id)); } catch (error) { next(error); }
+});
+
+app.put("/api/tax-templates/:id", (request, response, next) => {
+  try { response.json(taxTemplates.update(request.params.id, request.body)); } catch (error) { next(error); }
+});
+
+app.delete("/api/tax-templates/:id", (request, response, next) => {
+  try { response.json(taxTemplates.remove(request.params.id)); } catch (error) { next(error); }
+});
 
 app.get("/api/tax-report", (request, response, next) => {
   try {
@@ -4167,13 +4188,13 @@ app.get("/api/tax-optimizer", async (request, response, next) => {
 app.post("/api/tax-optimizer/simulate", async (request, response, next) => {
   try {
     const year = reportYear(request.body?.year);
-    const report = taxReportResponse(year);
+    const report = taxReportResponse(taxTemplates.currentYear());
     const portfolio = await portfolioResponse();
     const asset = cleanLabel(request.body?.asset, 80);
     const priceEur = positiveNumber(request.body?.priceEur) || positiveNumber(portfolio.assetPrices[asset]);
     const result = simulateSale(report, { asset, amount: request.body?.amount, priceEur });
     if (!result) throw makeError("Bitte Asset, positive Menge und einen verfügbaren EUR-Preis angeben.");
-    response.json({ year, profile: report.profile, ...result });
+    response.json({ year, planningYear: report.year, profile: report.profile, ...result });
   } catch (error) { next(error); }
 });
 
@@ -4207,7 +4228,7 @@ app.post("/api/tax-report/snapshots", (request, response, next) => {
     const year = reportYear(request.body?.year);
     const report = taxReportResponse(year);
     const reportJson = JSON.stringify({
-      report: { year: report.year, profile: report.profile, summary: report.summary, sales: report.sales, income: report.income },
+      report: { year: report.year, profile: report.profile, summary: report.summary, sales: report.sales, income: report.income, neutralSwaps: report.neutralSwaps },
       generatedAt: new Date().toISOString(),
     });
     const checksum = crypto.createHash("sha256").update(reportJson).digest("hex");
@@ -4230,9 +4251,10 @@ app.get("/api/tax-report.csv", (request, response, next) => {
     const language = ["de", "en", "es"].includes(request.query.language) ? request.query.language : "de";
     const { t } = translators[language];
     const rows = [
-      ["Kategorie", "Asset", "Menge", "Datum", "Anschaffungsdatum", "Erlös EUR", "Kosten EUR", "Gebühr EUR", "Gewinn EUR", "Haltedauer Tage", "Haltefrist erfüllt", "Transaktions-ID", "Anschaffungs-ID", "Vollständig"].map(key => t(key)),
-      ...report.sales.map((sale) => [t("Verkauf"), sale.asset, sale.amount, sale.soldAt, sale.acquiredAt, sale.proceedsEur, sale.costEur, sale.feeEur, sale.profitEur, sale.holdingDays, sale.holdingPeriodMet === null ? "" : sale.holdingPeriodMet ? t("ja") : t("nein"), sale.transactionId, sale.acquisitionTransactionId, sale.complete ? t("ja") : t("nein")]),
-      ...report.income.map((entry) => [PURPOSE_PRESETS.includes(entry.type) ? t(entry.type) : entry.type, entry.asset, entry.amount, entry.receivedAt, "", entry.valueEur, "", "", "", "", "", entry.transactionId, "", entry.complete ? t("ja") : t("nein")]),
+      ["Kategorie", "Asset", "Menge", "Datum", "Anschaffungsdatum", "Erlös EUR", "Kosten EUR", "Gebühr EUR", "Gewinn EUR", "Haltedauer Tage", "Haltefrist erfüllt", "Transaktions-ID", "Anschaffungs-ID", "Vollständig", "Altbestand"].map(key => t(key)),
+      ...report.sales.map((sale) => [t("Verkauf"), sale.asset, sale.amount, sale.soldAt, sale.acquiredAt, sale.proceedsEur, sale.costEur, sale.feeEur, sale.profitEur, sale.holdingDays, sale.holdingPeriodMet === null ? "" : sale.holdingPeriodMet ? t("ja") : t("nein"), sale.transactionId, sale.acquisitionTransactionId, sale.complete ? t("ja") : t("nein"), sale.grandfathered ? t("ja") : t("nein")]),
+      ...report.income.map((entry) => [PURPOSE_PRESETS.includes(entry.type) ? t(entry.type) : entry.type, entry.asset, entry.amount, entry.receivedAt, "", entry.valueEur, "", "", "", "", "", entry.transactionId, "", entry.complete ? t("ja") : t("nein"), ""]),
+      ...report.neutralSwaps.map((entry) => [t("Steuerneutraler Tausch"), `${entry.outgoingAsset || "?"} → ${entry.incomingAsset || "?"}`, entry.outgoingAmount, entry.swappedAt, "", "", "", "", "", "", "", entry.outgoingTransactionId ?? entry.incomingTransactionId, "", entry.complete ? t("ja") : t("nein"), ""]),
     ];
     response
       .set("Content-Language", language)
@@ -4343,7 +4365,7 @@ function advisorPackage(year) {
     generatedAt: new Date().toISOString(),
     year,
     scope: "Lokales CryptoBuch-Steuerberater-Paket; Organisationshilfe, keine Steuerberatung.",
-    report: { year: report.year, profile: report.profile, summary: report.summary, sales: report.sales, income: report.income },
+    report: { year: report.year, profile: report.profile, summary: report.summary, sales: report.sales, income: report.income, neutralSwaps: report.neutralSwaps },
     dataQuality: {
       incompleteSaleSegments: report.summary.incompleteSaleSegments,
       incompleteIncomeEntries: report.summary.incompleteIncomeEntries,
@@ -5482,14 +5504,17 @@ app.get("/api/openapi.json", (_request, response) => response.json(buildOpenApi(
 // Unknown API URLs must never return the HTML dashboard fallback.
 app.use("/api", (_request, response) => response.status(404).json({ error: "API-Endpunkt nicht gefunden." }));
 
-app.get("/vendor/uplot.js", (_request, response) => response.sendFile(path.join(__dirname, "node_modules", "uplot", "dist", "uPlot.iife.min.js")));
-app.get("/vendor/uplot.css", (_request, response) => response.sendFile(path.join(__dirname, "node_modules", "uplot", "dist", "uPlot.min.css")));
+app.use("/vendor", (request, response, next) => {
+  request.url = { "/uplot.js": "/uPlot.iife.min.js", "/uplot.css": "/uPlot.min.css" }[request.path] || request.url;
+  next();
+}, compressedStatic(path.join(__dirname, "node_modules", "uplot", "dist")), express.static(path.join(__dirname, "node_modules", "uplot", "dist"), { index: false }));
 
+app.use(compressedStatic(path.join(__dirname, "public")));
 app.use(express.static(path.join(__dirname, "public"), {
   extensions: ["html"],
   maxAge: 0,
   setHeaders(response, filePath) {
-    if (/\.(?:html|css|js)$/i.test(filePath)) response.setHeader("Cache-Control", "no-store");
+    if (/\.(?:html|css|js)$/i.test(filePath)) response.setHeader("Cache-Control", cacheControl(filePath));
   },
 }));
 app.get("*splat", (_request, response) => response.sendFile(path.join(__dirname, "public", "index.html")));
@@ -5511,6 +5536,7 @@ if (require.main === module) {
   try {
     const { server, protocol } = createAppServer(app, { dataDir: DATA_DIR });
     server.on("error", error => { console.error(`CryptoBuch konnte nicht starten: ${error.message}`); process.exit(1); });
+    registerShutdown({ server, close: () => db.close() });
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`CryptoBuch läuft auf ${protocol}://0.0.0.0:${PORT}`);
     });

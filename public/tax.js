@@ -1,4 +1,4 @@
-const { api, cell, el, toast: showToast } = window.CryptoBuchUI;
+const { api, cell, el, tax, toast: showToast } = window.CryptoBuchUI;
 const currency = new Intl.NumberFormat(window.CryptoBuchI18n.locale, { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat(window.CryptoBuchI18n.locale, { dateStyle: "medium" });
 const PAGE_SIZE = 25;
@@ -13,7 +13,7 @@ const money = (value) => value === null || value === undefined ? window.CryptoBu
 const amount = (value, asset) => `${new Intl.NumberFormat(window.CryptoBuchI18n.locale, { maximumFractionDigits: 8 }).format(Number(value || 0))} ${asset}`;
 
 function toast(message, kind = "success") { showToast(message, kind, { duration: 5000 }); }
-function salesTaxStatus(sale, profile) { if (!sale.complete) return window.CryptoBuchI18n.t("Prüfung offen"); if (!profile.disposalTaxEnabled) return window.CryptoBuchI18n.t("Nicht aktiviert"); if (sale.holdingPeriodMet) return window.CryptoBuchI18n.t("Haltefrist erfüllt"); return window.CryptoBuchI18n.t("steuerlich relevant"); }
+function salesTaxStatus(sale, profile) { if (!sale.complete) return window.CryptoBuchI18n.t("Prüfung offen"); if (profile.periodCovered === false) return window.CryptoBuchI18n.t("Kein Zeitraum hinterlegt"); if (!profile.disposalTaxEnabled) return window.CryptoBuchI18n.t("Nicht aktiviert"); if (sale.grandfathered) return window.CryptoBuchI18n.t("Altbestand, steuerfrei"); if (sale.holdingPeriodMet) return profile.longTermTaxRatePercent > 0 ? window.CryptoBuchI18n.t("Haltefrist erfüllt, eigener Steuersatz") : window.CryptoBuchI18n.t("Haltefrist erfüllt"); return window.CryptoBuchI18n.t("steuerlich relevant"); }
 function pageRows(rows, page) { const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE)); const safePage = Math.min(Math.max(1, page), totalPages); return { rows: rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE), page: safePage, totalPages }; }
 function renderPagination(prefix, totalRows, page, onChange) {
   const pagination = el(`${prefix}-pagination`); const previous = el(`${prefix}-page-prev`); const next = el(`${prefix}-page-next`);
@@ -54,6 +54,8 @@ function populateIncomeFilters() {
   const assets = [...new Set([...(state.report?.availableAssets || []), ...entries.map((entry) => entry.asset)].filter(Boolean))]
     .sort((left, right) => left.localeCompare(right))
     .map((asset) => ({ value: asset, label: entries.some((entry) => entry.asset === asset) ? asset : window.CryptoBuchI18n.t("{p0} · keine Erträge im Jahr", { p0: asset }) }));
+  const types = [...new Set(["Staking Rewards", "Mining Reward", "Airdrop", "Lending-Ertrag", "DeFi-Ertrag", ...entries.map((entry) => entry.type)])];
+  replaceOptions("income-type-filter", types.map((type) => ({ value: type, label: window.CryptoBuchI18n.t(type) })), window.CryptoBuchI18n.t("Alle Arten"), state.incomeFilters.type);
   const undated = state.report?.undatedIncome || [];
   const note = el("undated-income-note");
   note.hidden = !undated.length;
@@ -70,16 +72,24 @@ async function loadOptimizer(year) { renderOptimizer(await api(`/api/tax-optimiz
 function render(report) {
   state.report = report;
   const { summary, profile } = report; const select = el("report-year");
-  if (!select.options.length) for (const year of report.availableYears.length ? report.availableYears : [report.year]) select.add(new Option(String(year), String(year)));
+  if (!select.options.length) for (const year of [...new Set([...report.availableYears, report.year])].sort((left, right) => right - left)) select.add(new Option(String(year), String(year)));
   select.value = String(report.year);
-  el("profit-total").textContent = money(summary.realizedProfitEur); el("profit-help").textContent = window.CryptoBuchI18n.t("{p0} vollständige FIFO-Segmente", { p0: summary.saleSegments - summary.incompleteSaleSegments });
-  el("taxable-sale-total").textContent = money(summary.taxableSaleProfitEur); el("taxable-sale-help").textContent = summary.exemptionApplied ? window.CryptoBuchI18n.t("Freigrenze angewendet ({p0})", { p0: money(profile.exemptionThresholdEur) }) : window.CryptoBuchI18n.t("{p0} Segment{p1} vor Steuer", { p0: summary.taxableSaleSegments, p1: summary.taxableSaleSegments === 1 ? "" : "e" });
+  el("profit-total").textContent = money(summary.realizedProfitEur); el("profit-help").textContent = window.CryptoBuchI18n.t("{p0} vollständige Verkaufssegmente", { p0: summary.saleSegments - summary.incompleteSaleSegments });
+  el("taxable-sale-total").textContent = money(summary.taxableSaleProfitEur); el("taxable-sale-help").textContent = summary.exemptionApplied ? window.CryptoBuchI18n.t("{p0} angewendet", { p0: tax.threshold(profile) }) : window.CryptoBuchI18n.t("{p0} Segment{p1} vor Steuer", { p0: summary.taxableSaleSegments, p1: summary.taxableSaleSegments === 1 ? "" : "e" });
   el("wallet-income-total").textContent = money(summary.walletIncomeEur); el("wallet-income-help").textContent = window.CryptoBuchI18n.t("{p0} Ertragsposition{p1} · bewertet", { p0: summary.walletIncomeEntries, p1: summary.walletIncomeEntries === 1 ? "" : "en" });
   el("exchange-income-total").textContent = money(summary.exchangeIncomeEur); el("exchange-income-help").textContent = window.CryptoBuchI18n.t("{p0} Ertragsposition{p1} · bewertet", { p0: summary.exchangeIncomeEntries, p1: summary.exchangeIncomeEntries === 1 ? "" : "en" });
-  el("estimated-tax-total").textContent = profile.disposalTaxRatePercent || profile.incomeTaxRatePercent ? money(summary.estimatedTaxEur) : "—"; el("estimated-tax-help").textContent = profile.disposalTaxRatePercent || profile.incomeTaxRatePercent ? window.CryptoBuchI18n.t("Verkauf: {p0} · Ertrag: {p1}", { p0: money(summary.estimatedDisposalTaxEur), p1: money(summary.estimatedIncomeTaxEur) }) : window.CryptoBuchI18n.t("Steuersätze im Regelwerk hinterlegen");
-  el("profile-name").textContent = profile.label; el("profile-note").textContent = profile.ruleNote; el("profile-holding").textContent = profile.holdingPeriodEnabled ? window.CryptoBuchI18n.t("{p0} Tage", { p0: profile.holdingPeriodDays }) : window.CryptoBuchI18n.t("nicht angewendet"); el("profile-threshold").textContent = profile.exemptionThresholdEnabled ? money(profile.exemptionThresholdEur) : window.CryptoBuchI18n.t("nicht angewendet"); el("profile-cost-basis").textContent = profile.costBasisMethod || "FIFO"; el("profile-income-types").textContent = profile.incomePurposes.map(window.CryptoBuchI18n.t).join(", ");
-  const incomplete = summary.incompleteSaleSegments + summary.incompleteIncomeEntries; el("report-completeness").textContent = incomplete ? window.CryptoBuchI18n.t("{p0} Position{p1} sind unvollständig und nicht in EUR-Summen oder Steuerreserve enthalten. Prüfe historische Kurse, Gebühren und fehlende Anschaffungs-Chargen.", { p0: incomplete, p1: incomplete === 1 ? "" : "en" }) : window.CryptoBuchI18n.t("Alle im Report berücksichtigten Verkaufssegmente und Erträge besitzen die erforderlichen historischen Werte.");
-  el("sales-status").textContent = window.CryptoBuchI18n.t("{p0} Segmente mit erfüllter Haltefrist", { p0: summary.holdingPeriodExemptSaleSegments }) + ((report.feeConsumptions || []).length ? ` · ${window.CryptoBuchI18n.t("{p0} Gebührenabgänge verbrauchen Posten ohne Verkauf", { p0: report.feeConsumptions.length })}` : ""); el("csv-export").href = `/api/tax-report.csv?year=${encodeURIComponent(report.year)}&language=${window.CryptoBuchI18n.language}`; el("advisor-export").href = `/api/tax-report/advisor-package?year=${encodeURIComponent(report.year)}`; el("pdf-export").href = `/tax-print.html?year=${encodeURIComponent(report.year)}`; el("sales-title").textContent = window.CryptoBuchI18n.t("{method}-Verkaufssegmente", { method: profile.costBasisMethod || "FIFO" });
+  const estimated = summary.periodCovered !== false && summary.ratesConfigured;
+  el("estimated-tax-total").textContent = estimated ? money(summary.estimatedTaxEur) : "—";
+  el("estimated-tax-help").textContent = estimated ? window.CryptoBuchI18n.t("Verkauf: {p0} · Ertrag: {p1}", { p0: money(summary.estimatedDisposalTaxEur), p1: money(summary.estimatedIncomeTaxEur) })
+    : summary.periodCovered === false ? window.CryptoBuchI18n.t("Kein Zeitraum für {p0} in der Steuervorlage", { p0: report.year }) : window.CryptoBuchI18n.t("Steuersätze in der Steuervorlage hinterlegen");
+  el("profile-name").textContent = tax.label(profile);
+  el("profile-note").textContent = summary.periodCovered === false
+    ? window.CryptoBuchI18n.t("Die Vorlage enthält keinen Zeitraum für das Steuerjahr {p0}. Es wird keine Steuer geschätzt.", { p0: report.year }) : window.CryptoBuchI18n.t(profile.ruleNote);
+  el("profile-period").textContent = summary.periodCovered === false ? window.CryptoBuchI18n.t("Kein Zeitraum hinterlegt") : tax.period(profile);
+  el("profile-holding").textContent = tax.holding(profile); el("profile-threshold").textContent = tax.threshold(profile); el("profile-cost-basis").textContent = tax.method(profile);
+  el("profile-income-types").textContent = profile.incomePurposes.map((purpose) => window.CryptoBuchI18n.t(purpose)).join(", ") || "—";
+  const incomplete = summary.incompleteSaleSegments + summary.incompleteIncomeEntries + (summary.incompleteNeutralSwapEntries || 0); el("report-completeness").textContent = incomplete ? window.CryptoBuchI18n.t("{p0} Position{p1} sind unvollständig und nicht in EUR-Summen oder Steuerreserve enthalten. Prüfe historische Kurse, Gebühren und fehlende Anschaffungs-Chargen.", { p0: incomplete, p1: incomplete === 1 ? "" : "en" }) : window.CryptoBuchI18n.t("Alle im Report berücksichtigten Verkaufssegmente und Erträge besitzen die erforderlichen historischen Werte.");
+  el("sales-status").textContent = window.CryptoBuchI18n.t("{p0} Segmente mit erfüllter Haltefrist", { p0: summary.holdingPeriodExemptSaleSegments }) + ((report.feeConsumptions || []).length ? ` · ${window.CryptoBuchI18n.t("{p0} Gebührenabgänge verbrauchen Posten ohne Verkauf", { p0: report.feeConsumptions.length })}` : "") + (summary.neutralSwapEntries ? ` · ${window.CryptoBuchI18n.t("{p0} steuerneutrale Tauschvorgänge", { p0: summary.neutralSwapEntries })}` : ""); el("csv-export").href = `/api/tax-report.csv?year=${encodeURIComponent(report.year)}&language=${window.CryptoBuchI18n.language}`; el("advisor-export").href = `/api/tax-report/advisor-package?year=${encodeURIComponent(report.year)}`; el("pdf-export").href = `/tax-print.html?year=${encodeURIComponent(report.year)}`; el("sales-title").textContent = window.CryptoBuchI18n.t("{method}-Verkaufssegmente", { method: tax.method(profile) });
   populateIncomeFilters(); renderSales(); renderIncome();
 }
 async function load(year) { try { const report = await api(`/api/tax-report?year=${encodeURIComponent(year || new Date().getFullYear())}`); state.salesPage = 1; state.incomePage = 1; render(report); await Promise.all([loadSnapshots(report.year), loadOptimizer(report.year)]); } catch (error) { toast(error.message, "error"); } }

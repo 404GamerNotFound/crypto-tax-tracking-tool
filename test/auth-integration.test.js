@@ -38,7 +38,10 @@ test('liefert Sprachdateien auch vor Anmeldung und übersetzt Auth-Fehler ohne F
   const catalog = await fetch(origin + '/locales/catalog.js', { headers });
   assert.equal(catalog.status, 200);
   assert.equal(catalog.headers.get('content-language'), 'es');
-  assert.match(catalog.headers.get('cache-control'), /no-store/);
+  assert.equal(catalog.headers.get('cache-control'), 'no-cache');
+  assert.match(catalog.headers.get('vary'), /Cookie/);
+  assert.equal((await fetch(origin + '/locales/catalog.js', { headers: { ...headers, 'If-None-Match': catalog.headers.get('etag'), 'Cache-Control': 'max-age=0' } })).status, 304);
+  assert.notEqual((await fetch(origin + '/locales/catalog.js')).headers.get('etag'), catalog.headers.get('etag'));
   assert.match(await catalog.text(), /"language":"es"/);
   const response = await fetch(origin + '/api/portfolio', { headers });
   assert.equal(response.status, 401);

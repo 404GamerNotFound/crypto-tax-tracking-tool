@@ -10,22 +10,6 @@ function render(settings) {
   assign("bulk-purpose-limit", "value", settings.bulkPurposeLimit);
   assign("historical-price-retry-interval", "value", settings.historicalPriceRetryIntervalMinutes);
   assign("historical-price-batch-size", "value", settings.historicalPriceBackfillBatchSize);
-  const profile = settings.taxProfile;
-  assign("personal-tax-rate", "value", profile.incomeTaxRatePercent);
-  assign("tax-profile-label", "value", profile.label);
-  assign("tax-country-code", "value", profile.countryCode);
-  assign("tax-disposal-rate", "value", profile.disposalTaxRatePercent);
-  assign("tax-income-rate", "value", profile.incomeTaxRatePercent);
-  assign("tax-cost-basis-method", "value", profile.costBasisMethod || "FIFO");
-  assign("tax-holding-days", "value", profile.holdingPeriodDays);
-  assign("tax-threshold", "value", profile.exemptionThresholdEur);
-  assign("tax-disposal-enabled", "checked", profile.disposalTaxEnabled);
-  assign("tax-holding-enabled", "checked", profile.holdingPeriodEnabled);
-  assign("tax-threshold-enabled", "checked", profile.exemptionThresholdEnabled);
-  assign("tax-loss-offset-enabled", "checked", profile.lossOffsetEnabled);
-  assign("tax-income-enabled", "checked", profile.incomeTaxEnabled);
-  assign("tax-income-purposes", "value", profile.incomePurposes.join(", "));
-  assign("tax-rule-note", "value", profile.ruleNote);
   assign("bitcoin-explorer", "value", settings.bitcoinExplorerBaseUrl);
   assign("tzkt-api", "value", settings.tzktApiBaseUrl);
   assign("trongrid-api", "value", settings.tronGridBaseUrl);
@@ -81,26 +65,6 @@ function settingsPayload(formElement) {
   const payload = Object.fromEntries(new FormData(formElement));
   for (const field of formElement.querySelectorAll('input[type="checkbox"][name]')) {
     payload[field.name] = field.checked;
-  }
-  if (el("tax-country-code")) {
-    payload.personalTaxRatePercent = el("tax-income-rate").value;
-    payload.taxProfile = {
-      id: `${String(el("tax-country-code").value || window.CryptoBuchI18n.t("CUSTOM")).trim().toUpperCase()}-CUSTOM`,
-      countryCode: el("tax-country-code").value,
-      label: el("tax-profile-label").value,
-      disposalTaxRatePercent: el("tax-disposal-rate").value,
-      incomeTaxRatePercent: el("tax-income-rate").value,
-      costBasisMethod: el("tax-cost-basis-method").value,
-      holdingPeriodDays: el("tax-holding-days").value,
-      exemptionThresholdEur: el("tax-threshold").value,
-      disposalTaxEnabled: el("tax-disposal-enabled").checked,
-      holdingPeriodEnabled: el("tax-holding-enabled").checked,
-      exemptionThresholdEnabled: el("tax-threshold-enabled").checked,
-      lossOffsetEnabled: el("tax-loss-offset-enabled").checked,
-      incomeTaxEnabled: el("tax-income-enabled").checked,
-      incomePurposes: el("tax-income-purposes").value.split(",").map((value) => value.trim()).filter(Boolean),
-      ruleNote: el("tax-rule-note").value,
-    };
   }
   return payload;
 }

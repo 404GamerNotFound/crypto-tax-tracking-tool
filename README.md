@@ -95,19 +95,34 @@ Unter **Datenqualität** werden fehlende historische Kurse sowie Transaktionen o
 
 In der Coin-Detailansicht **Transaktion öffnen → Jetzt Kursdaten abrufen** wählen, um den historischen EUR-Kurs genau dieser Buchung erneut zu prüfen. Die native iOS-App bietet dieselbe Aktion in den Buchungsdetails. Der Auftrag läuft seriell auf dem Server, überspringt für diese Buchung den Kurscache und die Retry-Wartezeit und zeigt Status sowie Ergebnis an. Ein bereits aktiver Auftrag wird wiederverwendet. Fehlende Kurse bleiben sichtbar, vorhandene Werte werden bei erfolglosem Abruf erhalten und manuelle/importierte Kurse nicht überschrieben. Erfolgreiche Änderungen erscheinen mit Herkunft im Kurs-Audit. Tageskurse bleiben unverbindliche Schätzungen.
 
-Das **Steuerzentrum** ist eine lokale Buchungsübersicht, keine steuerliche Beratung. Es führt Anschaffungsposten nach dem im Steuerprofil gewählten Verfahren (Standard: FIFO) fort, weist Haltedauer und bewertbare Gebühren aus und zeigt nur vollständig bewertete Verkaufssegmente in den EUR-Summen.
+Das **Steuerzentrum** ist eine lokale Buchungsübersicht, keine steuerliche Beratung. Es führt Anschaffungsposten nach dem in der Steuervorlage gewählten Verfahren (Standard: FIFO) fort, weist Haltedauer und bewertbare Gebühren aus und zeigt nur vollständig bewertete Verkaufssegmente in den EUR-Summen.
 
 Regeln für die Posten (gemeinsam für Steuerzentrum und Dashboard, `lib/cost-basis.js`):
 
 - `Kauf` und eingehender `DeFi Swap` bilden einen Anschaffungsposten. EUR-Kaufgebühren erhöhen die Anschaffungskosten.
-- Eingänge mit einer Ertragsart des Steuerprofils (z. B. `Staking Rewards`) bilden ebenfalls einen Posten. Einstandswert ist der Kurs bei Zufluss, die Haltefrist beginnt mit dem Zufluss.
+- Ist ein Krypto-Tausch in der Vorlage steuerneutral (z. B. Österreich, Frankreich), übernehmen die neuen Coins Kosten und Anschaffungsdatum. Das gilt für Buchungen mit dem Zweck `DeFi Swap`; `Verkauf` bleibt eine Veräußerung.
+- Eingänge mit einer Ertragsart der Steuervorlage (z. B. `Staking Rewards`) bilden ebenfalls einen Posten. Einstandswert ist der Kurs bei Zufluss, die Haltefrist beginnt mit dem Zufluss.
 - `Verkauf` und ausgehender `DeFi Swap` sind Veräußerungen (Tausch = Veräußerung des hingegebenen Assets). Fehlt bei einem eindeutigen Swap-Paar (gleiche Wallet, gleicher Hash) auf einer Seite der Kurs, wird der Marktwert der Gegenseite als Tauschwert verwendet.
 - `Gebühr`-Abgänge und separat bezahlte On-Chain-Netzwerkgebühren verbrauchen Posten, gehen aber nicht als Verkauf in den Gewinn ein. Sie erscheinen im Report unter `feeConsumptions`.
 - Bei identischem Zeitstempel werden Zugänge vor Abgängen gebucht, danach entscheidet die Journal-ID.
-- Haltefristen in ganzen Jahren (z. B. 365 Tage) werden nach Kalenderdatum in Europe/Berlin gerechnet: Kauf am 15.01.2024 → steuerfrei erst ab 16.01.2025. Andere Fristen bleiben Tagesfristen.
+- Haltefristen in ganzen Jahren (z. B. 365 Tage) werden nach Kalenderdatum in der Zeitzone der Vorlage gerechnet: Kauf am 15.01.2024 → steuerfrei erst ab 16.01.2025. Andere Fristen bleiben Tagesfristen.
 - EUR-Gebühren eines Verkaufs werden direkt bewertet und anteilig auf die Verkaufssegmente verteilt. Fehlende Kauf-, Verkaufs- oder Gebührenkurse werden ausdrücklich als unvollständig gekennzeichnet. Staking-, Mining-, Airdrop-, Lending- und DeFi-Erträge werden zum historischen Empfangswert separat aufgelistet. Der CSV-Export enthält auch die lokalen Transaktions- und Anschaffungs-IDs; die Druckansicht lässt sich im Browser als PDF speichern.
 
-Unter **Einstellungen → Steuerprofil** ist eine Deutschland-Startvorlage hinterlegt. Haltefrist, Freigrenze, Verlustverrechnung, einbezogene Ertragsarten sowie getrennte Schätzsätze für Veräußerungen und Erträge sind vollständig anpassbar und lassen sich damit als Organisationsprofil für andere Länder konfigurieren. Der Jahresreport berücksichtigt nur bekannte, vollständig bewertete Werte und zeigt die Steuerreserve ausdrücklich als unverbindliche Schätzung. Er ersetzt keine individuelle rechtliche oder steuerliche Prüfung.
+### Steuervorlagen
+
+Unter **Einstellungen → Steuervorlagen** (`/settings-tax.html`) liegen Startvorlagen für 22 EU-Länder: Belgien, Bulgarien, Dänemark, Deutschland, Estland, Finnland, Frankreich, Griechenland, Irland, Italien, Kroatien, Lettland, Luxemburg, Österreich, Polen, Portugal, Rumänien, Schweden, Spanien, Tschechien, Ungarn und Zypern. Für Litauen, Malta, die Niederlande, Slowakei und Slowenien gibt es keine Startwerte; dafür eine vorhandene Vorlage kopieren oder eine neue anlegen.
+
+Jede Vorlage besteht aus **Zeiträumen in Steuerjahren**, zum Beispiel „Steuerjahr 2009 – 2023“ und „Steuerjahr 2024 – jetzt“. Zeiträume dürfen sich nicht überschneiden, höchstens einer ist offen. Der Report für ein Jahr nutzt den passenden Zeitraum; gibt es keinen, erscheint das als Hinweis statt einer Steuerschätzung. Je Zeitraum anpassbar sind:
+
+- Steuersatz oder Steuerstufen für Verkäufe und Erträge, gemeinsame Staffel, Zuschlag
+- Haltefrist in Tagen, Monaten oder Jahren, Satz nach Ablauf und Stichtag für Altbestand
+- Freigrenze oder Freibetrag, gemessen an Gewinn oder Verkaufserlös, auch für Erträge
+- Verlustverrechnung und anrechenbarer Anteil
+- Verfahren (FIFO, LIFO, HIFO, Durchschnittskosten), Behandlung von Krypto-Tausch und jeder Ertragsart
+
+Mitgelieferte Vorlagen lassen sich ändern und jederzeit zurücksetzen. Persönliche Steuersätze stehen zunächst auf 0 und müssen eingetragen werden. Die Startwerte wurden am 26.12.2026 recherchiert; Vorlagen mit „Angaben prüfen“ beruhen teilweise auf Sekundärquellen. Alle Werte und Ergebnisse sind **unverbindliche Schätzungen, keine Steuerberatung**. Verlustvorträge aus Vorjahren, die französische Portfolio-Methode und der polnische Kostenpool werden nicht vollständig abgebildet.
+
+Beim ersten Start nach dem Update wird ein bisher angepasstes Steuerprofil als eigene Vorlage übernommen. Die Tabelle `tax_templates` kommt additiv hinzu; Buchungen und Snapshots bleiben unverändert. API: `GET/POST /api/tax-templates`, `PUT /api/tax-templates/active`, `GET/PUT/DELETE /api/tax-templates/{id}`. `PUT /api/settings` mit `taxProfile` ändert weiterhin die Werte des laufenden Steuerjahres.
 
 Ein **Jahres-Snapshot** speichert den aktuellen Report inklusive Regelwerk lokal unveränderbar mit SHA-256-Prüfsumme. Er ist ein Nachweisstand für die Zusammenarbeit mit Steuerberatung oder zur eigenen Dokumentation, aber keine Steuererklärung und keine rechtsverbindliche Feststellung.
 
@@ -115,7 +130,7 @@ Unter **Betrieb & Backups** lassen sich Datenbank-Snapshots erstellen und herunt
 
 ## Konfiguration
 
-Alle fachlichen Einstellungen lassen sich nach der Installation unter **Einstellungen** in der Weboberfläche ändern. Die Bereiche Passwortschutz (`/settings.html`), Synchronisierung (`/settings-sync.html`), Steuerprofil (`/settings-tax.html`), Preis- & API-Daten (`/settings-prices.html`) und Netzwerke (`/settings-networks.html`) sind eigenständige Unterseiten. Jede Seite speichert ausschließlich ihre eigenen Felder; `PUT /api/settings` unterstützt dafür Teiländerungen ohne Zurücksetzen anderer Einstellungen. Dazu gehören Importlimits, Bitcoin-/Tezos-/TRON-/Cardano-/Ethereum-Datenquellen, die Preisquellen CoinGecko, Bitvavo, Coinbase Exchange, Kraken und optional CryptoCompare, die xPub-Suchgrenzen und die vertrauenswürdigen XTZ-Staking-Payout-Aliase. Änderungen werden lokal in SQLite gespeichert und gelten ab der nächsten Synchronisierung. Zugangsdaten werden aus Sicherheitsgründen nur gespeichert; sie werden nicht wieder an den Browser zurückgegeben.
+Alle fachlichen Einstellungen lassen sich nach der Installation unter **Einstellungen** in der Weboberfläche ändern. Die Bereiche Passwortschutz (`/settings.html`), Synchronisierung (`/settings-sync.html`), Steuervorlagen (`/settings-tax.html`), Preis- & API-Daten (`/settings-prices.html`) und Netzwerke (`/settings-networks.html`) sind eigenständige Unterseiten. Jede Seite speichert ausschließlich ihre eigenen Felder; `PUT /api/settings` unterstützt dafür Teiländerungen ohne Zurücksetzen anderer Einstellungen. Dazu gehören Importlimits, Bitcoin-/Tezos-/TRON-/Cardano-/Ethereum-Datenquellen, die Preisquellen CoinGecko, Bitvavo, Coinbase Exchange, Kraken und optional CryptoCompare, die xPub-Suchgrenzen und die vertrauenswürdigen XTZ-Staking-Payout-Aliase. Änderungen werden lokal in SQLite gespeichert und gelten ab der nächsten Synchronisierung. Zugangsdaten werden aus Sicherheitsgründen nur gespeichert; sie werden nicht wieder an den Browser zurückgegeben.
 
 Die Umgebungsvariablen in `.env` bzw. Portainer dienen beim allerersten Start als Startwerte oder für automatisierte Deployments. Sobald ein Wert in der Weboberfläche gespeichert wurde, hat diese lokale Einstellung Vorrang. Port, Container-Name und Docker-Volume bleiben bewusst Portainer-/Docker-Einstellungen, da ihre Änderung einen Container-Neustart erfordert.
 
@@ -260,7 +275,7 @@ Vor der Verbindung zeigt CryptoBuch die Folgen klar an und verlangt eine Checkbo
 
 Nach der Bestätigung in der App importiert die serielle Job-Queue nur Timeline-Buchungen mit einer **expliziten Krypto-Einheitenmenge**. Aktien, ETF, Cash-Bewegungen und Einträge ohne klar ausgewiesene Coin-Menge werden übersprungen. Preise werden bei fehlenden Ausführungskursen über den normalen, gedrosselten historischen Preis-Job ergänzt; sie bleiben Schätzwerte. Web-Sitzungen können ablaufen oder durch Trade Republic ungültig werden; dann ist eine erneute explizite Anmeldung nötig. Der Adapter ist nicht von Trade Republic unterstützt und kann durch Änderungen an der nicht dokumentierten Schnittstelle jederzeit ausfallen. Die vorhandene **Trade Republic Crypto-Beleg (CSV)**-Option bleibt als sichere Rückfallmethode verfügbar.
 
-Der Docker-Build installiert den dafür nötigen lokalen Chromium automatisch. Wer CryptoBuch ohne Docker startet, installiert ihn einmalig im Projektordner:
+Der Docker-Build installiert die dafür nötige Chromium-Headless-Shell automatisch. Wer CryptoBuch ohne Docker startet, installiert ihn einmalig im Projektordner:
 
 ```bash
 npx playwright install chromium

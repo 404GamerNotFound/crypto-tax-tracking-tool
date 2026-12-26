@@ -59,7 +59,7 @@
     settings: Object.freeze([
       { href: "/settings.html", label: window.CryptoBuchI18n.t("Passwortschutz") },
       { href: "/settings-sync.html", label: window.CryptoBuchI18n.t("Synchronisierung") },
-      { href: "/settings-tax.html", label: window.CryptoBuchI18n.t("Steuerprofil") },
+      { href: "/settings-tax.html", label: window.CryptoBuchI18n.t("Steuervorlagen") },
       { href: "/settings-prices.html", label: window.CryptoBuchI18n.t("Preis- & API-Daten") },
       { href: "/settings-networks.html", label: window.CryptoBuchI18n.t("Netzwerke") },
     ]),

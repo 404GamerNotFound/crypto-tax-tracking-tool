@@ -42,7 +42,7 @@ test("lädt die gemeinsame Browserhilfe vor allen Seiten-Skripten", () => {
     "quality.html": "quality.js",
     "settings.html": "auth-settings.js",
     "settings-sync.html": "settings.js",
-    "settings-tax.html": "settings.js",
+    "settings-tax.html": "tax-templates.js",
     "settings-prices.html": "settings.js",
     "settings-networks.html": "settings.js",
     "tax.html": "tax.js",

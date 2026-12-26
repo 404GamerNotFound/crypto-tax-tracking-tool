@@ -74,7 +74,12 @@ test('public catalog has no account data and API localization preserves canonica
   });
   const context = { window: {} }; vm.runInNewContext(script, context);
   assert.equal(context.window.CryptoBuchLocaleData.language, 'es');
-  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.equal(headers['Cache-Control'], 'no-cache');
+  assert.match(headers.ETag, /^W\/"/);
+  assert.equal(headers.Vary, 'Cookie');
+  const german = translators.de, browser = require('../public/i18n-core')(context.window.CryptoBuchLocaleData);
+  assert.equal(browser.message('Unbekannter Binance-Markt: Kauf'), 'Mercado de Binance desconocido: Kauf');
+  assert.equal(german.t('Kauf'), 'Kauf');
   assert.equal(headers['Content-Language'], 'es');
   assert.deepEqual(Object.keys(context.window.CryptoBuchLocaleData).sort(), ['fallback','language','messages']);
   let body; const response = { set() {}, json(value) { body = value; } };
@@ -93,4 +98,18 @@ test('purpose presentation translates known labels and preserves custom user lab
     assert.equal(window.CryptoBuchUI.purposeInfo({purpose:'Kauf'}).label, translators[language].t('Kauf'));
     assert.equal(window.CryptoBuchUI.purposeInfo({purpose:'Meine private Buchung'}).label, 'Meine private Buchung');
   }
+});
+
+test('tax template page, built-in notes and validation messages are translated', () => {
+  const source = fs.readFileSync(path.join(publicDir, 'tax-templates.js'), 'utf8') + fs.readFileSync(path.join(publicDir, 'ui.js'), 'utf8');
+  const keys = [...source.matchAll(/(?:\bt\(|\b(?:one|other): )("(?:\\.|[^"\\])*")/g)].map(match => JSON.parse(match[1])).filter(Boolean);
+  assert.ok(keys.length > 100);
+  for (const file of ['tax-templates.js', 'tax-template-store.js']) {
+    const server = fs.readFileSync(path.join(__dirname, '../lib', file), 'utf8');
+    keys.push(...[...server.matchAll(/(?:invalid|failure)\(("(?:\\.|[^"\\])*")/g)].map(match => JSON.parse(match[1])));
+  }
+  const { BUILT_IN_TEMPLATES } = require('../lib/tax-templates');
+  for (const template of BUILT_IN_TEMPLATES) for (const period of template.periods) keys.push(period.rules.ruleNote);
+  for (const key of keys) assert.ok(Object.hasOwn(catalogs.de, key), key);
+  assert.match(translators.en.message('Die Zeiträume überschneiden sich im Steuerjahr 2024. Jedes Steuerjahr darf nur einmal vorkommen.'), /overlap in tax year 2024/);
 });

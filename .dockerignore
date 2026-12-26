@@ -3,3 +3,10 @@ node_modules
 data
 .env
 npm-debug.log*
+.claude
+.github
+test
+docs
+*.md
+compose*.yaml
+.DS_Store

@@ -24,7 +24,7 @@
     if (value.length > 12000) return value;
     // Match legacy server templates without regex backtracking. Dynamic values
     // are opaque: never recursively translate user labels embedded in messages.
-    patterns ||= Object.keys(fallback).filter(key => /\{p\d+\}/.test(key) && key.replace(/\{p\d+\}/g, '').trim().length >= 8 && !/\{p\d+\}\s*\{p\d+\}/.test(key)).map(key => ({
+    patterns ||= [...new Set([...Object.keys(messages), ...Object.keys(fallback)])].filter(key => /\{p\d+\}/.test(key) && key.replace(/\{p\d+\}/g, '').trim().length >= 8 && !/\{p\d+\}\s*\{p\d+\}/.test(key)).map(key => ({
       key, names: [...key.matchAll(/\{(p\d+)\}/g)].map(match => match[1]), parts: key.split(/\{p\d+\}/g),
     })).sort((a, b) => b.key.length - a.key.length);
     for (const { key, names, parts } of patterns) {

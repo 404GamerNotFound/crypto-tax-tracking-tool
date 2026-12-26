@@ -132,6 +132,37 @@
     return payload;
   }
 
+  // Einheitliche Darstellung der Steuerregeln in Steuerzentrum, Druck und Vorlagen.
+  const regionNames = (language) => new Intl.DisplayNames([language], { type: "region", fallback: "none" });
+  const HOLDING_UNITS = Object.freeze({
+    days: { one: "{count} Tag", other: "{count} Tage" }, months: { one: "{count} Monat", other: "{count} Monate" }, years: { one: "{count} Jahr", other: "{count} Jahre" },
+  });
+  const tax = Object.freeze({
+    // Unveränderte Landesnamen folgen der Oberflächensprache, eigene Namen bleiben unverändert.
+    label({ label, countryCode }) {
+      if (!/^[A-Z]{2}$/.test(countryCode || "") || regionNames("de").of(countryCode) !== label) return label;
+      return regionNames(window.CryptoBuchI18n.locale).of(countryCode) || label;
+    },
+    period({ validFrom, validTo }) {
+      if (!validFrom) return window.CryptoBuchI18n.t("alle Steuerjahre");
+      return validFrom === validTo ? window.CryptoBuchI18n.t("Steuerjahr {p0}", { p0: validFrom })
+        : window.CryptoBuchI18n.t("Steuerjahr {p0} – {p1}", { p0: validFrom, p1: validTo ?? window.CryptoBuchI18n.t("jetzt") });
+    },
+    holding(rules) {
+      if (!rules.holdingPeriodEnabled) return window.CryptoBuchI18n.t("keine Haltefrist");
+      const units = HOLDING_UNITS[rules.holdingPeriodUnit] || HOLDING_UNITS.days;
+      const text = window.CryptoBuchI18n.plural(Number(rules.holdingPeriodValue ?? rules.holdingPeriodDays), units);
+      return window.CryptoBuchI18n.t("{p0} Haltefrist", { p0: text });
+    },
+    threshold(rules) {
+      if (!rules.exemptionThresholdEnabled) return window.CryptoBuchI18n.t("kein Grenzwert");
+      const value = { p0: formatCurrency(rules.exemptionThresholdEur) };
+      if (rules.exemptionBasis === "proceeds") return window.CryptoBuchI18n.t("Erlösgrenze {p0}", value);
+      return rules.exemptionMode === "allowance" ? window.CryptoBuchI18n.t("Freibetrag {p0}", value) : window.CryptoBuchI18n.t("Freigrenze {p0}", value);
+    },
+    method: (rules) => rules.costBasisMethod === "AVERAGE" ? window.CryptoBuchI18n.t("Durchschnittskosten") : rules.costBasisMethod || "FIFO",
+  });
+
   window.CryptoBuchUI = Object.freeze({
     api,
     cell,
@@ -143,6 +174,7 @@
     parseDbDate,
     priceProviderLabel,
     purposeInfo,
+    tax,
     toast,
   });
 })();

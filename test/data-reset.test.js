@@ -33,6 +33,7 @@ test("setzt alle aktiven lokalen Daten zurück und behält Backups", () => {
   db.prepare("INSERT INTO price_history (coin_id, price_date, price_eur) VALUES ('bitcoin', '2026-01-01', 42)").run();
   db.prepare("INSERT INTO background_jobs (type, payload_json) VALUES ('wallet_sync', '{}')").run();
   db.prepare("INSERT INTO notifications (level, title, message) VALUES ('info', 'Reset-Test', 'wird entfernt')").run();
+  db.prepare("INSERT INTO tax_templates (id, country_code, label, data_json) VALUES ('custom-test', 'DE', 'Test', '{}')").run();
   db.prepare("INSERT INTO tax_report_snapshots (year, profile_id, profile_label, report_json, report_checksum) VALUES (2026, 'test', 'Test', '{}', 'checksum')").run();
   db.prepare("INSERT INTO transaction_documents (transaction_id, original_name, stored_name, mime_type, byte_size, sha256) VALUES (?, 'beleg.csv', 'reset-document', 'text/csv', 1, 'checksum')").run(transactionId);
   fs.writeFileSync(path.join(dataDir, "documents", "reset-document"), "x");
@@ -43,7 +44,7 @@ test("setzt alle aktiven lokalen Daten zurück und behält Backups", () => {
   const deleted = resetLocalData();
 
   assert.deepEqual(deleted, { wallets: 1, transactions: 2, documents: 1 });
-  for (const table of ["hidden_assets", "wallets", "wallet_metadata", "wallet_addresses", "transactions", "historical_price_retries", "historical_price_runs", "historical_price_fetch_events", "transaction_price_audit", "sync_events", "transfer_links", "exchange_connections", "exchange_balance_snapshot_meta", "exchange_balance_snapshots", "app_settings", "price_asset_mappings", "price_provider_cooldowns", "price_history", "background_jobs", "notifications", "tax_report_snapshots", "transaction_documents"]) {
+  for (const table of ["hidden_assets", "wallets", "wallet_metadata", "wallet_addresses", "transactions", "historical_price_retries", "historical_price_runs", "historical_price_fetch_events", "transaction_price_audit", "sync_events", "transfer_links", "exchange_connections", "exchange_balance_snapshot_meta", "exchange_balance_snapshots", "app_settings", "price_asset_mappings", "price_provider_cooldowns", "price_history", "background_jobs", "notifications", "tax_report_snapshots", "tax_templates", "transaction_documents"]) {
     assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0, `${table} wurde nicht geleert`);
   }
   assert.equal(fs.existsSync(path.join(dataDir, "documents", "reset-document")), false);
